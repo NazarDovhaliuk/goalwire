@@ -1,0 +1,36 @@
+name: GoalWire Auto Post
+
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  post-news:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run GoalWire Bot
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+        run: python news_bot.py
+
+      - name: Save sent news history
+        run: |
+          git config user.name "GoalWire Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add sent_news.json
+          git diff --staged --quiet || (git commit -m "Update sent news" && git push)

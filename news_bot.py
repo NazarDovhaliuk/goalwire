@@ -115,25 +115,70 @@ def is_relevant(title, description):
     return False
 
 
-def format_summary(text, max_len=240):
-    text = re.sub(r"\s+", " ", text).strip()
-    if len(text) <= max_len:
-        return text
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    summary = ""
+def extract_image(item):
+    for elem in item.iter():
+        tag = elem.tag.split("}")[-1]
+        if tag in ("thumbnail", "content", "enclosure"):
+            url = elem.attrib.get("url", "")
+            if url and any(ext in url.lower() for ext in (".jpg", ".jpeg", ".png", ".webp", "ichef.bbci.co.uk", "e0.365dm.com", "a.espncdn.com")):
+                return url.replace("240", "976")
+    return None
+
+
+def pick_emojis(text):
+    t = text.lower()
+    if any(w in t for w in ("transfer", "sign", "bid", "deal", "loan", "clause")):
+        return "🔄", "💰"
+    if any(w in t for w in ("sacked", "resign", "appointed", "fired", "exit")):
+        return "🚨", "👀"
+    if any(w in t for w in ("injury", "injured", "ruled out", "surgery", "blow")):
+        return "🤕", "😬"
+    if any(w in t for w in ("win", "beat", "thrash", "victory", "goal", "hat-trick", "comeback")):
+        return "🔥", "⚽"
+    if any(w in t for w in ("lose", "defeat", "crash out", "eliminated", "brutal", "shock")):
+        return "😳", "📉"
+    if any(w in t for w in ("trophy", "final", "champion", "ballon d'or", "award", "winner")):
+        return "🏆", "✨"
+    return "⚽", "👀"
+
+
+def format_caption(title, description):
+    e1, e2 = pick_emojis(f"{title} {description}")
+    clean = re.sub(r"\s+", " ", description).strip()
+    sentences = re.split(r"(?<=[.!?])\s+", clean)
+    body = ""
     for s in sentences:
-        if len(summary) + len(s) + 1 <= max_len:
-            summary = f"{summary} {s}".strip()
+        if len(body) + len(s) + 1 <= 220:
+            body = f"{body} {s}".strip()
         else:
             break
-    return summary if summary else text[:max_len].rsplit(" ", 1)[0] + "..."
+    if not body:
+        body = clean[:200].rsplit(" ", 1)[0] + "..."
+    return f"<b>{title}</b> {e1}\n\n{body} {e2}"
 
 
-def send_telegram_message(text):
+def send_telegram_post(caption, image_url=None):
+    if image_url:
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
+        payload = {
+            "chat_id": CHANNEL_ID,
+            "photo": image_url,
+            "caption": caption,
+            "parse_mode": "HTML"
+        }
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception as e:
+            print(f"Photo send failed, falling back to text: {e}")
+
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     payload = {
         "chat_id": CHANNEL_ID,
-        "text": text,
+        "text": caption,
         "parse_mode": "HTML",
         "disable_web_page_preview": True
     }
@@ -143,7 +188,7 @@ def send_telegram_message(text):
         with urllib.request.urlopen(req, timeout=15) as resp:
             return resp.status == 200
     except Exception as e:
-        print(f"Telegram send error: {e}")
+        print(f"Message send error: {e}")
         return False
 
 
@@ -181,13 +226,9 @@ def fetch_and_process():
                     continue
 
                 if is_relevant(title, clean_desc):
-                    summary = format_summary(clean_desc)
-                    message = (
-                        f"⚽ <b>{title}</b>\n\n"
-                        f"{summary}\n\n"
-                        f"<i>— {source_name}</i>"
-                    )
-                    if send_telegram_message(message):
+                    image_url = extract_image(item)
+                    caption = format_caption(title, clean_desc)
+                    if send_telegram_post(caption, image_url):
                         history.append(link)
                         new_posts += 1
                         time.sleep(1.5)
